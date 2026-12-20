@@ -36,6 +36,15 @@ public class RoutesTest {
                 "https://example.org:8443","https://evil@example.org","file:///tmp","intent://example.org"})
             assertFalse(Routes.sameOrigin(base, s));
     }
+    @Test public void overviewQuerySeparatorsDoNotAffectTheOrigin() {
+        String base = "http://nas.local:8080/";
+        String query = "api/v1/transactions/amounts.json?query=today_1_2|thisWeek_3_4";
+        assertTrue(Routes.sameOrigin(base,base+query));
+        assertTrue(Routes.sameOrigin(base,base+query.replace("|","%7C")));
+        assertFalse(Routes.sameOrigin(base,"http://nas.local:8081/"+query));
+        assertFalse(Routes.sameOrigin(base,"http://nas.local.evil.example:8080/"+query));
+        assertFalse(Routes.sameOrigin(base,"http://other.example/?next="+base+query));
+    }
     @Test public void avoidInterruptingEntry() {
         String base = "https://example.org/ledger/";
         assertTrue(Routes.home(base, base+"mobile#!/"));

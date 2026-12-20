@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="216" height="216" role="img" aria-label="ezBookkeeping 安卓应用图标">
+  <defs>
+    <linearGradient id="blue" x1="26" y1="15" x2="78" y2="93" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#239CFF"/><stop offset=".5" stop-color="#1665F2"/><stop offset="1" stop-color="#233ED7"/>
+    </linearGradient>
+  </defs>
+  <rect x="18" y="18" width="72" height="72" rx="17" fill="url(#blue)"/>
+  <path fill="#fff" d="M43 29 H70 Q75 29 75 34 V63 Q75 67 71 67 H42 A4 4 0 0 0 42 75 H72 A2.5 2.5 0 0 1 72 80 H42 A9.5 9.5 0 0 1 32.5 70.5 V39.5 Q32.5 29 43 29Z"/>
+  <path fill="#BFE8FF" d="M42 69 H71 V73 H42 A2 2 0 0 1 42 69Z"/>
+  <path fill="#75C9FF" d="M43 29 H51 V40.5 L47 37.6 43 40.5Z"/>
+  <path d="M44.5 51.5 L51.3 58.2 65 44.5" stroke="#1862F0" stroke-width="5.4" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+</svg>

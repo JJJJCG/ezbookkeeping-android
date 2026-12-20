@@ -4,6 +4,9 @@ import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import java.util.Collections;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -11,7 +14,6 @@ import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.*;
@@ -20,16 +22,14 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import java.io.ByteArrayInputStream;
-import java.net.URI;
 
 public final class MainActivity extends Ui {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WifiMonitor monitor;
     private SharedPreferences prefs;
-    private TextView status;
-    private Button pending, menu;
+    private boolean switchPending;
+    private String lastOverviewFailure;
     private FrameLayout content;
-    private ProgressBar progress;
     private WebView web;
     private boolean activeLan, targetLan, fallback, opening, failed;
     private String base, lastSsid = "";
@@ -43,7 +43,7 @@ public final class MainActivity extends Ui {
                     fallback = false;
                     disposeWeb();
                     base = null;
-                    status.setText("正在连接…");
+                    lastSsid = "";
                 }
             });
     private final ActivityResultLauncher<Intent> files = registerForActivityResult(
@@ -63,21 +63,7 @@ public final class MainActivity extends Ui {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         monitor = new WifiMonitor(this);
         downloads = new Downloads(this);
-        LinearLayout bar = row();
-        bar.setPadding(dp(14),0,dp(4),0);
-        status = text("正在连接…",13,R.color.soft);
-        status.setSingleLine(true);
-        status.setEllipsize(TextUtils.TruncateAt.END);
-        bar.addView(status,fill());
-        menu = action("连接设置",v -> options());
-        bar.addView(menu,-2,dp(42));
-        root.addView(bar,-1,-2);
-        progress = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        root.addView(progress,-1,dp(2));
-        pending = action("",v -> open(targetLan));
-        pending.setBackground(round(R.color.tint,0));
-        pending.setVisibility(View.GONE);
-        root.addView(pending,-1,-2);
+        installShortcut();
         content = new FrameLayout(this);
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1f));
         getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true) {
@@ -86,7 +72,40 @@ public final class MainActivity extends Ui {
                 else moveTaskToBack(true);
             }
         });
-        if (!prefs.contains("external") && state == null) configure();
+        if (!prefs.contains("external")) {
+            if (state == null) configure();
+        } else if (state == null && manageRequested(getIntent())) {
+            options();
+        }
+    }
+
+    private static final String MANAGE = "io.github.jjjjcg.ezbookkeeping.MANAGE";
+
+    // A dynamic shortcut reuses the current task so opening details preserves the web session.
+    private void installShortcut() {
+        ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
+        if (shortcuts == null) return;
+        try {
+            if (!shortcuts.getDynamicShortcuts().isEmpty()) return;
+            Intent manage = new Intent(this,MainActivity.class).setAction(MANAGE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            ShortcutInfo item = new ShortcutInfo.Builder(this,"connection")
+                    .setShortLabel(getString(R.string.manage))
+                    .setIcon(android.graphics.drawable.Icon.createWithResource(this,R.mipmap.ic_launcher))
+                    .setIntent(manage).build();
+            shortcuts.addDynamicShortcuts(Collections.singletonList(item));
+        } catch (RuntimeException unavailable) {
+            // Launchers may disable shortcuts. Startup and error recovery do not depend on them.
+        }
+    }
+
+    private boolean manageRequested(Intent intent) {
+        return MANAGE.equals(intent.getAction());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (manageRequested(intent) && prefs.contains("external")) options();
     }
 
     private void configure() { setup.launch(new Intent(this,SettingsActivity.class)); }
@@ -107,9 +126,9 @@ public final class MainActivity extends Ui {
         if (!matched) fallback = false;
         targetLan = matched && !fallback;
         if (base == null) { open(targetLan); return; }
-        if (targetLan == activeLan) { pending.setVisibility(View.GONE); updateStatus(); return; }
+        if (targetLan == activeLan) { switchPending = false; return; }
         if (failed || opening || web == null) { open(targetLan); return; }
-        if (!Routes.home(base,web.getUrl())) { offerSwitch(); return; }
+        if (!Routes.home(base,web.getUrl())) { deferSwitch(); return; }
         // A login or modal may share the root URL. Do not discard an active form.
         WebView checked = web;
         String checkedUrl = web.getUrl();
@@ -117,18 +136,25 @@ public final class MainActivity extends Ui {
                 busy -> {
                     if (web != checked || targetLan == activeLan) return;
                     if ("false".equals(busy) && checkedUrl.equals(web.getUrl())) open(targetLan);
-                    else offerSwitch();
+                    else deferSwitch();
                 });
     }
 
-    private void offerSwitch() {
-        pending.setText("网络已变更，完成编辑后点此切换到" + (targetLan?"内网":"外网"));
-        pending.setVisibility(View.VISIBLE);
+    private void deferSwitch() {
+        if (!switchPending) {
+            Toast.makeText(this, "网络已变化，返回账本首页后自动切换", Toast.LENGTH_SHORT).show();
+        }
+        switchPending = true;
     }
-    private void updateStatus() {
-        String host = base != null ? Uri.parse(base).getHost() : "";
-        String label = activeLan ? "内网" : fallback ? "外网（内网不可用）" : "外网";
-        status.setText(label + "  ·  " + host);
+
+    private void recordOverviewError(WebView view, WebResourceRequest req, String reason) {
+        if (view != web || !Routes.sameOrigin(base,req.getUrl().toString())) return;
+        String path = req.getUrl().getPath();
+        if (path != null && (path.endsWith("/transactions/amounts.json")
+                || path.endsWith("/transactions/amounts/daily.json"))) {
+            // Keep only the failure code for this WebView, never URLs, parameters or response data.
+            lastOverviewFailure = (activeLan ? "内网" : "外网") + " · " + reason;
+        }
     }
 
     private void options() {
@@ -149,7 +175,8 @@ public final class MainActivity extends Ui {
         var pkg = WebView.getCurrentWebViewPackage();
         new AlertDialog.Builder(this).setTitle("连接详情")
                 .setMessage(s + "\n\n" + (base == null ? "正在连接" : base)
-                        + "\n\n客户端 " + BuildConfig.VERSION_NAME + "\nWebView " + (pkg == null ? "不可用" : pkg.versionName))
+                        + "\n\n客户端 " + BuildConfig.VERSION_NAME + "\nWebView " + (pkg == null ? "不可用" : pkg.versionName)
+                        + (lastOverviewFailure == null ? "" : "\n本次最近的概要请求错误 · " + lastOverviewFailure))
                 .setPositiveButton("完成",null).show();
     }
 
@@ -179,11 +206,9 @@ public final class MainActivity extends Ui {
         targetLan = activeLan = lan;
         disposeWeb();
         base = lan ? local() : external();
-        updateStatus();
-        pending.setVisibility(View.GONE);
+        switchPending = false;
+        lastOverviewFailure = null;
         content.removeAllViews();
-        progress.setVisibility(View.VISIBLE);
-        progress.setProgress(0);
         opening = true; failed = false;
         final String origin = base;
         WebView view = new WebView(this);
@@ -199,11 +224,6 @@ public final class MainActivity extends Ui {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view,false);
         view.setWebChromeClient(new WebChromeClient() {
-            @Override public void onProgressChanged(WebView v,int value) {
-                if (web != v || failed) return;
-                progress.setProgress(value);
-                progress.setVisibility(value == 100 ? View.INVISIBLE : View.VISIBLE);
-            }
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params) {
                 if (v != web || !Routes.sameOrigin(origin,v.getUrl()) || upload != null) return false;
                 upload = cb;
@@ -255,19 +275,21 @@ public final class MainActivity extends Ui {
                 if (v == web && !failed && Routes.sameOrigin(origin,url)) {
                     opening = false;
                     CookieManager.getInstance().flush();
-                    if (pending.getVisibility() == View.VISIBLE && Routes.home(origin,url)) route(lastSsid);
+                    if (switchPending && Routes.home(origin,url)) route(lastSsid);
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload) {
-                if (v == web && pending.getVisibility() == View.VISIBLE && Routes.home(origin,url))
+                if (v == web && switchPending && Routes.home(origin,url))
                     main.post(() -> { if (v == web && hasWindowFocus()) route(lastSsid); });
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err) {
+                recordOverviewError(v,req,"网络错误 " + err.getErrorCode());
                 if (v == web && req.isForMainFrame() && !failed) {
                     unavailable("网络连接失败（" + err.getErrorCode() + "），请检查地址、证书和网络。",req.getMethod());
                 }
             }
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse res) {
+                recordOverviewError(v,req,"HTTP " + res.getStatusCode());
                 if (v == web && req.isForMainFrame() && !failed) {
                     unavailable("服务器返回 HTTP " + res.getStatusCode() + "，请检查站点地址和服务状态。",req.getMethod());
                 }
@@ -296,7 +318,6 @@ public final class MainActivity extends Ui {
     private void error(String message) {
         opening = false;
         failed = true;
-        progress.setVisibility(View.INVISIBLE);
         if (web != null) { web.stopLoading(); web.setVisibility(View.GONE); }
         LinearLayout box = column();
         box.setPadding(dp(28),dp(24),dp(28),dp(24));
@@ -325,10 +346,6 @@ public final class MainActivity extends Ui {
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         paintBars();
-        menu.setTextColor(getColor(R.color.accent));
-        status.setTextColor(getColor(R.color.soft));
-        pending.setTextColor(getColor(R.color.accent));
-        pending.setBackground(round(R.color.tint,0));
     }
     @Override protected void onPause() {
         monitor.stop();

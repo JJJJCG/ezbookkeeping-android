@@ -35,10 +35,20 @@ final class Routes {
         return u.getPort() >= 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getScheme()) ? 443 : 80);
     }
 
+    // WebView may pass unescaped "|" in a query (ezBookkeeping groups time periods
+    // that way). Only the scheme and authority are relevant for origin checks.
+    private static URI origin(String url) {
+        int start = url.indexOf("://");
+        if (start < 1) throw new IllegalArgumentException("Missing scheme");
+        int end = start + 3;
+        while (end < url.length() && "/?#".indexOf(url.charAt(end)) < 0) end++;
+        return URI.create(url.substring(0,end));
+    }
+
     static boolean sameOrigin(String root, String link) {
         if (root == null || link == null) return false;
         try {
-            URI a = URI.create(root), b = URI.create(link);
+            URI a = origin(root), b = origin(link);
             return web(a) && web(b) && a.getHost().equalsIgnoreCase(b.getHost())
                     && a.getScheme().equalsIgnoreCase(b.getScheme()) && port(a) == port(b);
         } catch (IllegalArgumentException e) { return false; }
@@ -59,7 +69,9 @@ final class Routes {
     // Never replace a subpage (particularly an editor) just because Wi-Fi changed.
     static boolean home(String root, String url) {
         if (!sameOrigin(root, url)) return false;
-        URI u = URI.create(url);
+        URI u;
+        try { u = URI.create(url); }
+        catch (IllegalArgumentException invalidRoute) { return false; }
         String path = u.getRawPath(), base = URI.create(root).getRawPath();
         String hash = u.getRawFragment();
         return (path.equals(base) || path.equals(base + "mobile") || path.equals(base + "desktop"))
