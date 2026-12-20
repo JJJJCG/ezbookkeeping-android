@@ -1,0 +1,11 @@
+<resources>
+    <color name="canvas">#101B19</color><color name="card">#1B2C29</color>
+    <color name="text">#E7F4EF</color><color name="soft">#B4C9C2</color>
+    <color name="accent">#86DEC2</color><color name="onAccent">#072D25</color>
+    <color name="tint">#203F37</color><color name="line">#30473F</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
