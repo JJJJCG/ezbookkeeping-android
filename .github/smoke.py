@@ -3,6 +3,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
+from subprocess import CalledProcessError, TimeoutExpired
 from subprocess import check_output
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -29,7 +30,7 @@ def find(value, attr='text'):
             for node in ui.iter('node'):
                 if value in node.get(attr, ''):
                     return node
-        except ET.ParseError:
+        except (ET.ParseError, CalledProcessError, TimeoutExpired):
             pass
         time.sleep(.5)
     screenshot('error')
@@ -45,6 +46,7 @@ def tap(value, attr='text'):
 def field(n, text):
     tap('android.widget.EditText', 'class') if n == 0 else tap(n)
     adb('shell', 'input', 'text', text)
+    time.sleep(.6)
     if 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method').decode():
         adb('shell', 'input', 'keyevent', 4)
 
@@ -79,17 +81,21 @@ with TemporaryDirectory() as d:
     adb('shell', 'cmd', 'location', 'set-location-enabled', 'true')
     adb('shell', 'svc', 'wifi', 'enable')
     print(adb('shell','cmd','wifi','status').decode()[:500])
+    adb('shell','svc','data','disable')
+    time.sleep(2)
     tap('连接设置')
     tap('修改连接设置')
     tap('指定 Wi-Fi')
     field('https://nas.local:8080', 'http://127.0.0.1:8766')
     adb('shell','input','swipe',500,1650,500,640,320)
+    time.sleep(.5)
     tap('使用当前 Wi-Fi')
     screenshot('routing')
     tap('保存并打开账本')
     tap('继续保存')
     find('LOCAL_OK')
     screenshot('local')
+    adb('shell','svc','data','enable')
     adb('shell','svc','wifi','disable')
     find('EXTERNAL_OK')
     adb('shell','svc','wifi','enable')
